@@ -115,6 +115,8 @@ func (c *Client) ListAll[T any](ctx context.Context, path string, params map[str
 // "v1/accounts/{account_id}/endpoints": body is sent with every page, with the
 // previous response's next_cursor added to it.
 func (c *Client) SearchAll[T any](ctx context.Context, path string, body map[string]any) ([]T, error) {
+	// A search only reads: each page may be sent again after a 5xx.
+	ctx = httpx.Replayable(ctx)
 	all, err := collectCursor[T](path, func(cursor string) (map[string]json.RawMessage, error) {
 		b := maps.Clone(body)
 		if b == nil {

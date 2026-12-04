@@ -3,6 +3,8 @@ package addigy
 import (
 	"context"
 	"fmt"
+
+	"github.com/thecoretg/tctg-go/internal/httpx"
 )
 
 // DeviceFilter is the request body for device search (device_entities.DeviceFilter).
@@ -83,7 +85,7 @@ func (c *Client) SearchDevices(ctx context.Context, filter DeviceFilter) (*Devic
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.Post[DeviceAuditResponse](ctx, url, filter)
+	result, err := c.Post[DeviceAuditResponse](httpx.Replayable(ctx), url, filter)
 	if err != nil {
 		return nil, fmt.Errorf("search devices: %w", err)
 	}

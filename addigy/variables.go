@@ -3,6 +3,8 @@ package addigy
 import (
 	"context"
 	"fmt"
+
+	"github.com/thecoretg/tctg-go/internal/httpx"
 )
 
 // Variable is a global variable (variable_entities.Variable). DefaultValue is
@@ -223,7 +225,7 @@ func (c *Client) GetVariablePolicyValue(ctx context.Context, variableKey, policy
 
 // QueryVariables returns variables filtered by key (POST /oa/variables/query).
 func (c *Client) QueryVariables(ctx context.Context, req VariablesQueryRequest) (*VariablesQueryResponse, error) {
-	result, err := c.Post[VariablesQueryResponse](ctx, c.url("oa/variables/query"), req)
+	result, err := c.Post[VariablesQueryResponse](httpx.Replayable(ctx), c.url("oa/variables/query"), req)
 	if err != nil {
 		return nil, fmt.Errorf("query variables: %w", err)
 	}

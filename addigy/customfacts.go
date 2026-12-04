@@ -3,6 +3,8 @@ package addigy
 import (
 	"context"
 	"fmt"
+
+	"github.com/thecoretg/tctg-go/internal/httpx"
 )
 
 // Fact is a custom fact. The Addigy API returns slightly different shapes across
@@ -216,7 +218,7 @@ func (c *Client) QueryCustomFacts(ctx context.Context, req FactQuery) (*FactsRes
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.Post[FactsResponse](ctx, url, req)
+	result, err := c.Post[FactsResponse](httpx.Replayable(ctx), url, req)
 	if err != nil {
 		return nil, fmt.Errorf("query custom facts: %w", err)
 	}
