@@ -31,7 +31,9 @@ type fakeAutomate struct {
 	calls   []dataCall
 
 	loginStatus int
-	respond     func(f *fakeAutomate, call dataCall, n int) (int, string)
+	// loginFails answers that many logins 502 before issuing tokens.
+	loginFails int
+	respond    func(f *fakeAutomate, call dataCall, n int) (int, string)
 }
 
 func (f *fakeAutomate) handler() http.Handler {
@@ -43,6 +45,11 @@ func (f *fakeAutomate) handler() http.Handler {
 
 		if r.URL.Path == "/"+apiTokenEndpoint || r.URL.Path == "/"+apiTokenEndpoint+"/refresh" {
 			f.logins++
+			if f.logins <= f.loginFails {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
 			if f.loginStatus != 0 && f.loginStatus != http.StatusOK {
 				w.WriteHeader(f.loginStatus)
 				_, _ = w.Write([]byte(`{}`))
@@ -317,5 +324,33 @@ func TestNotFoundIsErrNotFoundOnEveryMethod(t *testing.T) {
 		if err := tc.call(); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s error = %v, want ErrNotFound", tc.name, err)
 		}
+	}
+}
+
+// TestPostIsNotReplayedAfter5xx pins that a create answered 502 is sent once
+// and fails, never resent (a resend could make a second client), and that the
+// 401 re-login replay does not resend it either. A login, which only issues a
+// token, is still retried after a 502.
+func TestPostIsNotReplayedAfter5xx(t *testing.T) {
+	f := &fakeAutomate{loginFails: 1, respond: func(_ *fakeAutomate, call dataCall, n int) (int, string) {
+		if n == 1 {
+			return http.StatusBadGateway, `{"Message":"bad gateway"}`
+		}
+		return http.StatusOK, `{"Id":"7","Name":"Cove"}`
+	}}
+	srv := startFake(t, f)
+
+	c, err := NewClient(context.Background(), testConfig(srv.URL))
+	if err != nil {
+		t.Fatalf("NewClient after a 502 login: %v", err)
+	}
+	if got := f.loginCount(); got != 2 {
+		t.Errorf("logins = %d, want 2 (the 502, then the retry)", got)
+	}
+	if _, err := c.PostCompany(context.Background(), &Company{Name: "Cove"}); err == nil {
+		t.Fatal("PostCompany after a 502 = nil error, want the 502")
+	}
+	if calls := f.dataCalls(); len(calls) != 1 || calls[0].method != http.MethodPost {
+		t.Errorf("data calls = %+v, want the one POST", calls)
 	}
 }

@@ -69,3 +69,30 @@ func TestSearchAllSendsCursorInBody(t *testing.T) {
 		t.Errorf("bodies = %q, want %q", bodies, want)
 	}
 }
+
+// TestSearchRetriedCreateNot pins that a search POST, which only reads, is
+// sent again after a 502, while a site create answered 502 is sent once: a
+// resent create could make a second site.
+func TestSearchRetriedCreateNot(t *testing.T) {
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		if hits[r.URL.Path] == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(`{"endpoints":[{"display_name":"a"}]}`))
+	}))
+	defer srv.Close()
+	c := &Client{httpClient: httpx.NewClient(httpxtest.Redirect(srv), nil, httpx.Policy{Retries: 3})}
+
+	if eps, err := c.SearchEndpoints(context.Background(), "acc-1", nil); err != nil || len(eps) != 1 {
+		t.Errorf("SearchEndpoints() = %v, %v", eps, err)
+	}
+	if _, err := c.CreateSite(context.Background(), SiteInput{CompanyName: "Cove"}); err == nil {
+		t.Error("CreateSite() after a 502 = nil error, want the 502")
+	}
+	if hits["/oneview/v1/accounts/acc-1/endpoints"] != 2 || hits["/oneview/v1/sites"] != 1 {
+		t.Errorf("requests = %v, want the search twice and the create once", hits)
+	}
+}

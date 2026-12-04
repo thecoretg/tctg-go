@@ -50,3 +50,29 @@ func TestListAllAdvancesPageInBody(t *testing.T) {
 		t.Errorf("SearchAllDevices() = %+v, %v", devices, err)
 	}
 }
+
+// TestReadPostRetriedCreateNot pins that a query POST, which only reads, is
+// sent again after a 502, while a create POST answered 502 is sent once.
+func TestReadPostRetriedCreateNot(t *testing.T) {
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		if hits[r.URL.Path] == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	c := &Client{httpClient: httpx.NewClient(httpxtest.Redirect(srv), nil, httpx.Policy{Retries: 3}), orgID: "org-1"}
+
+	if _, err := c.QueryPolicies(context.Background(), PolicyQueryRequest{}); err != nil {
+		t.Errorf("QueryPolicies() error = %v", err)
+	}
+	if _, err := c.CreatePolicy(context.Background(), CreatePolicyRequest{Name: "Cove"}); err == nil {
+		t.Error("CreatePolicy() after a 502 = nil error, want the 502")
+	}
+	if hits["/api/v2/oa/policies/query"] != 2 || hits["/api/v2/o/org-1/policies"] != 1 {
+		t.Errorf("requests = %v, want the query twice and the create once", hits)
+	}
+}

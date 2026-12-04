@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/thecoretg/tctg-go/internal/httpx"
 )
 
 // Policy is an Addigy policy (definitions.Policy). The nested settings objects
@@ -139,7 +141,7 @@ func (c *Client) DeletePolicyParent(ctx context.Context, policyID string) error 
 // QueryPolicies returns policy info, optionally filtered by policy ID
 // (POST /oa/policies/query).
 func (c *Client) QueryPolicies(ctx context.Context, req PolicyQueryRequest) ([]Policy, error) {
-	result, err := c.Post[[]Policy](ctx, c.url("oa/policies/query"), req)
+	result, err := c.Post[[]Policy](httpx.Replayable(ctx), c.url("oa/policies/query"), req)
 	if err != nil {
 		return nil, fmt.Errorf("query policies: %w", err)
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/thecoretg/tctg-go/internal/httpx"
 )
 
 // collectPaged accumulates every page of a paginated Addigy endpoint. fetch is
@@ -36,6 +38,8 @@ func collectPaged[T any](startPage int, fetch func(page int) ([]T, Metadata, err
 // field advanced; a "page" in body sets the starting page and "per_page" the
 // page size.
 func (c *Client) ListAll[T any](ctx context.Context, path string, body any) ([]T, error) {
+	// A query only reads: each page may be sent again after a 5xx.
+	ctx = httpx.Replayable(ctx)
 	b, err := toObject(body)
 	if err != nil {
 		return nil, fmt.Errorf("list all %s: encoding body: %w", path, err)
