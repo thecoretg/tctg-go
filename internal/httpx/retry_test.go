@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -144,5 +145,94 @@ func TestLimiterDeadlineIsRateLimited(t *testing.T) {
 
 	if got := hits.Load(); got != 0 {
 		t.Errorf("requests = %d, want 0", got)
+	}
+}
+
+// TestPostIsNotReplayed pins that a request that is not idempotent is never
+// sent again once it may have reached the server: a POST or PATCH answered 502
+// is sent once and returns the 502, while a 429 (refused unprocessed) is still
+// retried. A POST marked Replayable, and every GET, PUT and DELETE, keep the
+// retry.
+func TestPostIsNotReplayed(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		replayable bool
+		check      func(*http.Response, error) bool
+		status     int
+		wantStatus int
+		wantHits   int32
+	}{
+		{"POST 502 is sent once", http.MethodPost, false, nil, 502, 502, 1},
+		{"PATCH 503 is sent once", http.MethodPatch, false, nil, 503, 503, 1},
+		{"POST 429 is retried", http.MethodPost, false, nil, 429, 200, 2},
+		{"POST 429 with NoRetryOn429 is not", http.MethodPost, false, NoRetryOn429, 429, 429, 1},
+		{"Replayable POST 502 is retried", http.MethodPost, true, nil, 502, 200, 2},
+		{"GET 502 is retried", http.MethodGet, false, nil, 502, 200, 2},
+		{"PUT 502 is retried", http.MethodPut, false, nil, 502, 200, 2},
+		{"DELETE 502 is retried", http.MethodDelete, false, nil, 502, 200, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, hits := statusSequence(t, tt.status)
+			client := NewClient(nil, nil, Policy{Retries: 3, CheckRetry: tt.check})
+			ctx := context.Background()
+			if tt.replayable {
+				ctx = Replayable(ctx)
+			}
+			res, err := Do(ctx, client, tt.method, srv.URL, nil, map[string]string{"name": "Cove"})
+			if err != nil {
+				t.Fatalf("Do() error = %v", err)
+			}
+			if res.StatusCode != tt.wantStatus {
+				t.Errorf("status = %d, want %d", res.StatusCode, tt.wantStatus)
+			}
+			if got := hits.Load(); got != tt.wantHits {
+				t.Errorf("requests = %d, want %d", got, tt.wantHits)
+			}
+		})
+	}
+}
+
+// TestPostTransportError pins that a POST whose connection fails after it was
+// sent returns that error without a resend, while one that never connected
+// (nothing sent) is retried.
+func TestPostTransportError(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			// Drop the connection after the request arrived, with no answer.
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close()
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	client := NewClient(nil, nil, Policy{Retries: 3})
+	if _, err := Do(context.Background(), client, http.MethodPost, srv.URL, nil, map[string]string{}); err == nil {
+		t.Error("Do() error = nil, want the dropped connection")
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("POST requests = %d, want 1", got)
+	}
+
+	var dials atomic.Int32
+	base := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if dials.Add(1) == 1 {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("connection refused")}
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	hits.Store(1) // the server answers 200 from here on
+	client = NewClient(base, nil, Policy{Retries: 3})
+	res, err := Do(context.Background(), client, http.MethodPost, srv.URL, nil, map[string]string{})
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("after a failed dial: %v %v", res, err)
+	}
+	if got := dials.Load(); got != 2 {
+		t.Errorf("dials = %d, want 2", got)
 	}
 }

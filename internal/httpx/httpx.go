@@ -9,8 +9,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -52,6 +54,14 @@ func NewClient(base http.RoundTripper, headers map[string]string, p Policy) *htt
 // accepts up to Retries times using exponential backoff with jitter. It honors
 // a Retry-After header when present and aborts as soon as the request context
 // is cancelled.
+//
+// A request that is not idempotent (POST, PATCH, or any method outside GET,
+// HEAD, OPTIONS, TRACE, PUT and DELETE) is never sent again once it may have
+// reached the server: after a 5xx or a transport error the first answer is
+// returned, since a resent create can make the record twice. It is still
+// retried, as CheckRetry says, when the server cannot have acted on it: a 429,
+// or a failure to connect. A POST that only reads (a search or a paged query)
+// opts back in with Replayable.
 type RetryTransport struct {
 	Base    http.RoundTripper
 	Headers map[string]string
@@ -84,6 +94,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if check == nil {
 		check = DefaultCheckRetry
 	}
+	replay := idempotent(req.Method) || req.Context().Value(replayableKey{}) != nil
 	for attempt := 0; ; attempt++ {
 		if t.Limiter != nil {
 			if lerr := t.Limiter.Wait(req.Context()); lerr != nil {
@@ -100,7 +111,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 		}
 		resp, err = t.base().RoundTrip(req)
-		if attempt >= t.Retries || !check(resp, err) {
+		if attempt >= t.Retries || !check(resp, err) || (!replay && !unprocessed(resp, err)) {
 			return resp, err
 		}
 
@@ -142,6 +153,40 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		case <-timer.C:
 		}
 	}
+}
+
+// replayableKey marks a request's context as safe to send again (Replayable).
+type replayableKey struct{}
+
+// Replayable marks every request made with the returned context as safe to
+// send again after a 5xx or a transport error, whatever its method. Use it for
+// a POST that only reads, such as a search or a paged query, never for one that
+// creates or changes anything. It is a context value rather than a Do option so
+// a client's generic Post helper carries it unchanged, and a pager marks every
+// page it fetches by marking the one context it is given.
+func Replayable(ctx context.Context) context.Context {
+	return context.WithValue(ctx, replayableKey{}, true)
+}
+
+// idempotent reports whether a request of method may be sent again whatever
+// became of the first: RFC 9110's idempotent methods.
+func idempotent(method string) bool {
+	switch method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
+		return true
+	}
+	return false
+}
+
+// unprocessed reports whether a failed attempt cannot have been acted on by
+// the server, so even a request that is not idempotent may be sent again: the
+// server refused it for its rate limit (429), or no connection was made.
+func unprocessed(resp *http.Response, err error) bool {
+	if err == nil {
+		return resp.StatusCode == http.StatusTooManyRequests
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // DefaultCheckRetry retries transport errors, 429, and 5xx responses.
