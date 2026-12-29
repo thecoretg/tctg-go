@@ -15,11 +15,14 @@ type UserCallStats struct {
 	Number   string
 	Location string
 
-	Placed         int // outgoing calls
+	Placed         int // outgoing calls the user dialed
 	PlacedAnswered int
 	Received       int // incoming calls, answered or not
 	Answered       int // incoming calls this user answered
-	Missed         int // incoming calls nobody answered
+	// Missed counts incoming calls the user did not answer, those that went to
+	// voicemail or were forwarded included, except where another member of a hunt
+	// group or queue answered.
+	Missed int
 	// TalkTime is how long the user was in answered calls, from answer to
 	// release, including time on hold. Calls that overlap count once, so it
 	// never exceeds the time that passed.
@@ -44,13 +47,15 @@ type userTally struct {
 // attendants, workspaces and other services are skipped, so one call is not credited
 // to both a queue and its agent.
 //
-// A leg whose own user redirected the call, by forwarding it for example, is skipped
-// too, since the talk time on it is someone else's.
+// Webex marks a call that was forwarded, to voicemail for example, as answered on the
+// legs of the user who did not take it. Such a call counts as missed, with no talk
+// time. A hunt group or queue call that never rang the user, because no device was
+// signed in for example, is not counted at all.
 func SummarizeUserCalls(records []CDR) []UserCallStats {
 	users := map[string]*userTally{}
 	for i := range records {
 		r := &records[i]
-		if r.UserUUID == "" || !strings.EqualFold(r.UserType, "User") || r.redirectedAway() {
+		if r.UserUUID == "" || !strings.EqualFold(r.UserType, "User") || r.redirectedAway() || r.neverOffered() {
 			continue
 		}
 		u := users[r.UserUUID]
@@ -75,16 +80,18 @@ func SummarizeUserCalls(records []CDR) []UserCallStats {
 }
 
 func (u *userTally) add(r *CDR) {
-	key := [2]string{strings.ToUpper(r.Direction), cmp.Or(r.CorrelationID, r.ReportID)}
-	call := u.calls[key]
-	if call == nil {
-		call = &userCall{}
-		u.calls[key] = call
+	call := &userCall{}
+	if !r.serviceLeg() {
+		key := [2]string{strings.ToUpper(r.Direction), cmp.Or(r.CorrelationID, r.ReportID)}
+		if u.calls[key] == nil {
+			u.calls[key] = call
+		}
+		call = u.calls[key]
 	}
 	if strings.EqualFold(r.AnsweredElsewhere, "Yes") {
 		call.elsewhere = true
 	}
-	if !r.IsAnswered() {
+	if !r.answeredByUser() {
 		return
 	}
 	call.answered = true

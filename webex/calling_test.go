@@ -159,13 +159,13 @@ func TestParseLinkHeader(t *testing.T) {
 func TestCDRDecode(t *testing.T) {
 	var r CDR
 	err := json.Unmarshal([]byte(`{
-		"Answer time":"2020-05-14T11:01:17.551Z","Answered":"true","Duration":36,"Hold Duration":4,
+		"Answer time":"2020-05-14T11:01:17.551Z","Answered":"true","Duration":"36","Hold Duration":4,"Ring duration":"",
 		"Call transfer Time":"","Release time":"2023-10-12 21:22:32.621","Start time":"soon",
 		"Local SessionID":"82bb","User UUID":"47f0","WxCC consult merge status":"No"}`), &r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.IsAnswered() || r.Duration != 36 || r.HoldDuration != 4 || r.LocalSessionID != "82bb" || r.UserUUID != "47f0" || r.WxCCConsultMergeStatus != "No" {
+	if !r.IsAnswered() || r.Duration != 36 || r.HoldDuration != 4 || r.RingDuration != 0 || r.LocalSessionID != "82bb" || r.UserUUID != "47f0" || r.WxCCConsultMergeStatus != "No" {
 		t.Errorf("record = %+v", r)
 	}
 	if want := time.Date(2023, 10, 12, 21, 22, 32, 621e6, time.UTC); !r.ReleaseTime.Equal(want) {
@@ -183,14 +183,22 @@ func TestSummarizeUserCalls(t *testing.T) {
 	leg := func(user, dir, call string, from, to int) CDR {
 		return CDR{
 			UserUUID: user, User: user, UserType: "User", Direction: dir, CorrelationID: call,
-			Answered: "true", AnswerTime: at(from), ReleaseTime: at(to), Duration: (to - from) * 60,
+			Answered: "true", AnswerTime: at(from), ReleaseTime: at(to), Duration: CDRInt((to - from) * 60),
 		}
 	}
 	missed := CDR{UserUUID: "ann", UserType: "User", Direction: "TERMINATING", CorrelationID: "3", Answered: "false"}
 	elsewhere := missed
 	elsewhere.CorrelationID, elsewhere.AnsweredElsewhere = "4", "Yes"
-	forwarded := leg("ann", "TERMINATING", "5", 30, 50)
+	// A call that rang ann and went to voicemail, as the live API records it.
+	rang := leg("ann", "TERMINATING", "5", 30, 50)
+	rang.AnswerIndicator = "Yes-PostRedirection"
+	forwarded := leg("ann", "ORIGINATING", "5", 30, 50)
 	forwarded.RedirectingPartyUUID = "ann"
+	neverRang := missed
+	neverRang.CorrelationID, neverRang.RedirectReason = "8", "HuntGroup"
+	parked := CDR{UserUUID: "ann", UserType: "User", Direction: "ORIGINATING", CorrelationID: "9", Answered: "false", RelatedReason: "CallPark"}
+	retrieved := leg("ann", "ORIGINATING", "10", 52, 54)
+	retrieved.RelatedReason = "CallParkRetrieve"
 	queue := leg("queue", "TERMINATING", "1", 0, 10)
 	queue.UserType = "CallCenterStandard"
 	held := leg("ann", "TERMINATING", "1", 0, 10)
@@ -202,10 +210,10 @@ func TestSummarizeUserCalls(t *testing.T) {
 		leg("ann", "TERMINATING", "1", 0, 10),  // a second device's leg of the same call
 		leg("ann", "ORIGINATING", "2", 5, 15),  // overlaps by 5 minutes
 		leg("ann", "ORIGINATING", "7", 20, 21), // separate
-		missed, elsewhere, forwarded, untimed,
+		missed, elsewhere, rang, forwarded, neverRang, parked, retrieved, untimed,
 	})
 	want := []UserCallStats{
-		{UserUUID: "ann", Name: "ann", Placed: 2, PlacedAnswered: 2, Received: 3, Answered: 1, Missed: 1, TalkTime: 16 * time.Minute, HoldTime: 30 * time.Second},
+		{UserUUID: "ann", Name: "ann", Placed: 2, PlacedAnswered: 2, Received: 4, Answered: 1, Missed: 2, TalkTime: 18 * time.Minute, HoldTime: 30 * time.Second},
 		{UserUUID: "bob", Name: "bob", Placed: 1, PlacedAnswered: 1, TalkTime: 90 * time.Second},
 	}
 	if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {

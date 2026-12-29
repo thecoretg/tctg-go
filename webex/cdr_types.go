@@ -2,6 +2,8 @@ package webex
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,7 +40,7 @@ type CDR struct {
 	DeviceOwnerUUID               string  `json:"Device owner UUID"`
 	DialedDigits                  string  `json:"Dialed digits"`
 	Direction                     string  `json:"Direction"`
-	Duration                      int     `json:"Duration"`
+	Duration                      CDRInt  `json:"Duration"`
 	ExternalCallerIDNumber        string  `json:"External caller ID number"`
 	FinalLocalSessionID           string  `json:"Final local SessionID"`
 	FinalRemoteSessionID          string  `json:"Final remote SessionID"`
@@ -56,7 +58,7 @@ type CDR struct {
 	PublicCalledIPAddress         string  `json:"Public Called IP Address"`
 	PublicCallingIPAddress        string  `json:"Public Calling IP Address"`
 	ReleaseTime                   CDRTime `json:"Release time"`
-	RingDuration                  int     `json:"Ring duration"`
+	RingDuration                  CDRInt  `json:"Ring duration"`
 	RedirectingPartyUUID          string  `json:"Redirecting party UUID"`
 	RedirectReason                string  `json:"Redirect reason"`
 	RedirectingNumber             string  `json:"Redirecting number"`
@@ -85,7 +87,7 @@ type CDR struct {
 	PSTNProviderID                string  `json:"PSTN Provider ID"`
 	OriginalCalledPartyUUID       string  `json:"Original Called Party UUID"`
 	RecallType                    string  `json:"Recall Type"`
-	HoldDuration                  int     `json:"Hold Duration"`
+	HoldDuration                  CDRInt  `json:"Hold Duration"`
 	AutoAttendantKeyPressed       string  `json:"Auto Attendant Key Pressed"`
 	QueueType                     string  `json:"Queue Type"`
 	AnsweredElsewhere             string  `json:"Answered Elsewhere"`
@@ -109,6 +111,24 @@ type CDR struct {
 type CDRTime struct {
 	time.Time
 	Raw string
+}
+
+// CDRInt is a whole number in a CDR. The API's schema calls these fields numbers, but
+// the live API has sent strings as well; both decode, and an empty value is 0.
+type CDRInt int
+
+func (n *CDRInt) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(string(data), `" `)
+	if s == "" || s == "null" {
+		*n = 0
+		return nil
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return fmt.Errorf("decoding call history number: %w", err)
+	}
+	*n = CDRInt(v)
+	return nil
 }
 
 const cdrZonelessLayout = "2006-01-02 15:04:05.999999999"
@@ -139,11 +159,37 @@ func (t CDRTime) MarshalJSON() ([]byte, error) {
 	return json.Marshal(t.Raw)
 }
 
-// IsAnswered reports whether this leg was answered.
+// IsAnswered reports whether this leg was answered, by anyone: it is also true of a
+// call that rang this user and was then forwarded and answered elsewhere.
 func (c *CDR) IsAnswered() bool { return strings.EqualFold(c.Answered, "true") }
 
-// redirectedAway reports whether the leg's own user sent the call elsewhere, by
-// forwarding for example. Someone else took such a call, so its time is theirs.
+// answeredByUser reports whether the leg's own user took part in the answered call. An
+// incoming leg marked Yes-PostRedirection rang the user, then was answered by whoever
+// it was forwarded to.
+func (c *CDR) answeredByUser() bool {
+	return c.IsAnswered() &&
+		!(strings.EqualFold(c.Direction, "TERMINATING") && strings.EqualFold(c.AnswerIndicator, "Yes-PostRedirection"))
+}
+
+// redirectedAway reports whether this is the outgoing leg Webex makes on a user's
+// behalf when their call is forwarded.
 func (c *CDR) redirectedAway() bool {
 	return c.UserUUID != "" && strings.EqualFold(c.RedirectingPartyUUID, c.UserUUID)
+}
+
+// neverOffered reports whether a hunt group or queue tried this user without ringing
+// them.
+func (c *CDR) neverOffered() bool {
+	return (c.RedirectReason == "HuntGroup" || c.RedirectReason == "CallQueue") &&
+		strings.EqualFold(c.Direction, "TERMINATING") && !c.IsAnswered() && c.RingDuration == 0
+}
+
+// serviceLeg reports whether the leg handled an existing call, by parking it or picking
+// it up again, rather than dialing a new one.
+func (c *CDR) serviceLeg() bool {
+	switch c.RelatedReason {
+	case "CallPark", "CallParkRetrieve", "CallRetrieve", "PushNotificationRetrieval":
+		return true
+	}
+	return false
 }
