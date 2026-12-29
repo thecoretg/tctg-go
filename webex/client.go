@@ -3,8 +3,9 @@
 //
 // For call analytics, ListCDRs returns the organization's call log, SummarizeUserCalls
 // totals it by user, and ListActiveCalls shows who is on a call now. The call log needs
-// an administrator's token and another member's live calls need a service app's; with an
-// ordinary user's token, pass MemberMe to read that user's own calls.
+// an administrator's token and another member's live calls a service app's or an
+// administrator's; with an ordinary user's token, pass MemberMe to read that user's own
+// calls.
 package webex
 
 import (

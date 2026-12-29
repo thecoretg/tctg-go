@@ -35,8 +35,9 @@ const (
 const activeCallsWorkers = 4
 
 // ListMemberCalls returns the calls a member is on right now. memberID is the ID of a
-// person, workspace or virtual line, or MemberMe. Any ID but MemberMe needs a service
-// app's token with the spark-admin:calls_read scope.
+// person, workspace or virtual line, or MemberMe. Any ID but MemberMe needs the
+// spark-admin:calls_read scope. Webex documents it for service apps only, but a full
+// administrator's personal access token works too.
 func (c *Client) ListMemberCalls(ctx context.Context, memberID string) ([]Call, error) {
 	calls, err := c.ListAll[Call](ctx, memberPath(memberID, "calls"), nil)
 	if err != nil {
