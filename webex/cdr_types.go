@@ -168,7 +168,7 @@ func (c *CDR) IsAnswered() bool { return strings.EqualFold(c.Answered, "true") }
 // it was forwarded to.
 func (c *CDR) answeredByUser() bool {
 	return c.IsAnswered() &&
-		!(strings.EqualFold(c.Direction, "TERMINATING") && strings.EqualFold(c.AnswerIndicator, "Yes-PostRedirection"))
+		(!strings.EqualFold(c.Direction, "TERMINATING") || !strings.EqualFold(c.AnswerIndicator, "Yes-PostRedirection"))
 }
 
 // redirectedAway reports whether this is the outgoing leg Webex makes on a user's
