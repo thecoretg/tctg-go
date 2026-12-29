@@ -1,7 +1,7 @@
 // Package ratelimit defines how tctg-go clients pace their requests.
 //
 // Clients for APIs with a published quota (Addigy, Huntress, ThreatDown,
-// Umbrella) pace themselves by default: each package's DefaultLimiter is sized
+// Umbrella, and Webex's call history) pace themselves by default: each default limiter is sized
 // so a client never exceeds that vendor's limit, and waits only when sending
 // immediately would have drawn a 429. Pass a Limiter in the client's Config to
 // change that:

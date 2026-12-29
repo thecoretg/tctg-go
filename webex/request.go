@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"regexp"
 
 	"github.com/thecoretg/tctg-go/internal/httpx"
 )
@@ -22,7 +22,7 @@ func apiError(res *httpx.Response) error {
 	if res.StatusCode == http.StatusTooManyRequests {
 		return httpx.RateLimitError("webex", res)
 	}
-	return fmt.Errorf("error response from Webex API: %s", res.Body)
+	return fmt.Errorf("error response from Webex API: %s [%d]", res.Body, res.StatusCode)
 }
 
 // Get issues a GET request and decodes the JSON response into T.
@@ -138,18 +138,15 @@ func fullURL(base, endpoint string) string {
 	return fmt.Sprintf("%s/%s", base, endpoint)
 }
 
+// linkRE matches one entry of a Link header. The URL is taken up to its closing
+// bracket, since it may hold commas. The call history docs show it opened with "<<".
+var linkRE = regexp.MustCompile(`<+([^<>]+)>\s*;\s*rel="?([^",;\s]+)"?`)
+
 func parseLinkHeader(linkHeader, rel string) string {
-	for link := range strings.SplitSeq(linkHeader, ",") {
-		parts := strings.Split(strings.TrimSpace(link), ";")
-		if len(parts) < 2 {
-			continue
-		}
-		urlPart := strings.Trim(parts[0], "<>")
-		relPart := strings.TrimSpace(parts[1])
-		if relPart == fmt.Sprintf(`rel="%s"`, rel) {
-			return urlPart
+	for _, m := range linkRE.FindAllStringSubmatch(linkHeader, -1) {
+		if m[2] == rel {
+			return m[1]
 		}
 	}
-
 	return ""
 }

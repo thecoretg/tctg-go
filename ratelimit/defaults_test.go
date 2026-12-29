@@ -11,6 +11,7 @@ import (
 	"github.com/thecoretg/tctg-go/huntress"
 	"github.com/thecoretg/tctg-go/threatdown"
 	"github.com/thecoretg/tctg-go/umbrella"
+	"github.com/thecoretg/tctg-go/webex"
 )
 
 type window struct {
@@ -46,6 +47,10 @@ func TestDefaultLimitersStayInsideVendorLimits(t *testing.T) {
 			[]window{{366, time.Minute}}, 6, 360},
 		{"umbrella", bucket(umbrella.DefaultLimiter()), 95 * time.Minute,
 			[]window{{5, time.Second}, {14, time.Minute}, {350, 30 * time.Minute}}, 2, 348},
+		{"webex call history", webex.DefaultCDRLimiter().AllowAt, 5 * time.Minute,
+			[]window{{1, time.Minute}}, 1, 1},
+		{"webex call history pages", webex.DefaultCDRPageLimiter().AllowAt, 5 * time.Minute,
+			[]window{{10, time.Minute}}, 10, 9},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
