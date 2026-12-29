@@ -64,7 +64,8 @@ func DefaultCDRPageLimiter() *ratelimit.Window { return ratelimit.NewWindow(10, 
 // returns a *ratelimit.Error. On any error it returns no records.
 //
 // The token needs the spark-admin:calling_cdr_read scope, and must belong to an
-// administrator with the "Webex Calling Detailed Call History API access" role.
+// administrator whose custom role in Control Hub includes "Webex Calling Detailed Call
+// History API access".
 func (c *Client) ListCDRs(ctx context.Context, q CDRQuery) ([]CDR, error) {
 	return c.listCDRs(ctx, "cdr_feed", q, cdrFeedWindow, cdrFeedDelay)
 }

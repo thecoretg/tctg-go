@@ -67,7 +67,8 @@ func (c *Client) ListMemberCallHistory(ctx context.Context, memberID, historyTyp
 	return records, nil
 }
 
-// ListQueueCalls returns the calls now in a call queue.
+// ListQueueCalls returns the calls now in a call queue. It needs a user's token with
+// the spark:calls_read scope; Webex does not support service apps here.
 func (c *Client) ListQueueCalls(ctx context.Context, queueID string) ([]QueueCall, error) {
 	calls, err := c.ListAll[QueueCall](ctx, fmt.Sprintf("telephony/queues/%s/calls", url.PathEscape(queueID)), nil)
 	if err != nil {
